@@ -156,6 +156,8 @@ public class BuildService extends Service {
             Log.e(TAG, "the build could not run", e);
         }
         Log.i(TAG, ok ? "the pack is built" : "the build stopped");
+        if (ok) // the launcher imports work/phone.sapack and deletes its work folder: keep a copy in Downloads first
+            PackBackup.keep(this, root);
         final String end = text(intent, ok ? EXTRA_DONE : EXTRA_FAILED, title);
         handler.post(() -> {
             getSystemService(NotificationManager.class).notify(DONE_ID, notification(end, 0, 0, false));
