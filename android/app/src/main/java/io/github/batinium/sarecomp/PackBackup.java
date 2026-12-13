@@ -40,50 +40,58 @@ final class PackBackup {
      */
     static long keep(Context c, File root) {
         File pack = new File(root, SOURCE);
-        if (!pack.isFile() || pack.length() <= 0) {
-            Log.i(TAG, "pack backup: no pack at " + pack);
-            return -1;
-        }
-        final long size = pack.length();
-        // the phone keeps the built pack, this copy and the imported pack: do not fill the disk with a third one
-        if (pack.getUsableSpace() < size + size / 4) {
-            Log.w(TAG, "pack backup: not enough space for another " + size + " bytes");
-            return -1;
-        }
-        ContentResolver resolver = c.getContentResolver();
-        Uri collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI;
-        Uri item = null;
-        try {
-            removeEarlier(resolver, collection);
-            ContentValues values = new ContentValues();
-            values.put(MediaStore.MediaColumns.DISPLAY_NAME, NAME);
-            values.put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream");
-            values.put(MediaStore.MediaColumns.RELATIVE_PATH, FOLDER);
-            values.put(MediaStore.MediaColumns.IS_PENDING, 1);
-            item = resolver.insert(collection, values);
-            if (item == null) {
-                Log.w(TAG, "pack backup: Downloads has no entry for " + NAME);
+        // Opened first, before anything slow: the launcher imports this pack into its own folder and then deletes the whole
+        // work folder (screens/setup.cpp pollPhoneBuild, phone_build.cpp clearWork), and a file that is read through an
+        // open descriptor survives that deletion: the copy cannot be cut short by the launcher's own housekeeping.
+        try (FileInputStream in = new FileInputStream(pack)) {
+            final long size = in.getChannel().size();
+            if (size <= 0) {
+                Log.i(TAG, "pack backup: no pack at " + pack);
                 return -1;
             }
-            try (InputStream in = new FileInputStream(pack); OutputStream out = resolver.openOutputStream(item, "w")) {
-                if (out == null)
-                    throw new IOException("no stream for " + item);
-                copy(in, out);
+            // the phone keeps the built pack, this copy and the imported pack: do not fill the disk with a third one
+            if (pack.getUsableSpace() < size + size / 4) {
+                Log.w(TAG, "pack backup: not enough space for another " + size + " bytes");
+                return -1;
             }
-            values.clear();
-            values.put(MediaStore.MediaColumns.IS_PENDING, 0);
-            resolver.update(item, values, null, null);
-            Log.i(TAG, "pack backup: " + size + " bytes in " + FOLDER + "/" + NAME);
-            return size;
-        } catch (Exception e) {
-            Log.w(TAG, "pack backup: " + e);
-            if (item != null) {
-                try {
-                    resolver.delete(item, null, null);
-                } catch (Exception ignored) {
-                    // the half-written entry stays, marked pending: no app shows it
+            ContentResolver resolver = c.getContentResolver();
+            Uri collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI;
+            Uri item = null;
+            try {
+                removeEarlier(resolver, collection);
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.MediaColumns.DISPLAY_NAME, NAME);
+                values.put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream");
+                values.put(MediaStore.MediaColumns.RELATIVE_PATH, FOLDER);
+                values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                item = resolver.insert(collection, values);
+                if (item == null) {
+                    Log.w(TAG, "pack backup: Downloads has no entry for " + NAME);
+                    return -1;
                 }
+                try (OutputStream out = resolver.openOutputStream(item, "w")) {
+                    if (out == null)
+                        throw new IOException("no stream for " + item);
+                    copy(in, out);
+                }
+                values.clear();
+                values.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                resolver.update(item, values, null, null);
+                Log.i(TAG, "pack backup: " + size + " bytes in " + FOLDER + "/" + NAME);
+                return size;
+            } catch (Exception e) {
+                Log.w(TAG, "pack backup: " + e);
+                if (item != null) {
+                    try {
+                        resolver.delete(item, null, null);
+                    } catch (Exception ignored) {
+                        // the half-written entry stays, marked pending: no app shows it
+                    }
+                }
+                return -1;
             }
+        } catch (IOException e) {
+            Log.i(TAG, "pack backup: no pack at " + pack + ": " + e);
             return -1;
         }
     }
