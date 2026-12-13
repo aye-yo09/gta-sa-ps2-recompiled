@@ -1,0 +1,63 @@
+# Builds the Android APK on GitHub's runners, for a fork that has no Android SDK/NDK of its own (an Android phone cannot
+# run the NDK's x86_64 toolchain). The result is the debug-signed APK; sign it with the release key before handing it out
+# (tools/android.py build --release does that locally, with SA_KEYSTORE / SA_KEYSTORE_PASS).
+name: Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - android/ci-apk
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Host tools for the shader compiler and FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config nasm
+
+      # The SDK, NDK, CMake, Gradle and the pinned source dependencies (tools/android_pins.py)
+      - name: Cache the Android SDK/NDK and the fetched sources
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/android/env
+            build/android/deps
+          key: android-env-${{ hashFiles('tools/android_pins.py') }}-${{ runner.os }}
+
+      - name: Install the Android SDK, NDK, CMake, Gradle and the sources
+        run: python3 tools/android.py setup --accept-licenses
+
+      # --release: the release variant (no -debug suffix, not debuggable). The runner has no release key of this project,
+      # so --allow-debug-key lets Gradle sign with the runner's debug key; the artifact is re-signed with the real key
+      # before it is handed out (apksigner, offline).
+      - name: Build the APK
+        env:
+          # the artifact is re-signed with the real release key below (apksigner): no "-debugsigned" in its version
+          SA_NO_DEBUG_SUFFIX: '1'
+        run: python3 tools/android.py build --release --allow-debug-key
+
+      - name: What was built
+        run: ls -la build/android/out/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GTA-SA-PS2-Recompiled-release
+          path: build/android/out/*.apk
+          if-no-files-found: error
+          retention-days: 14

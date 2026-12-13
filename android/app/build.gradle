@@ -122,7 +122,10 @@ android {
             } else {
                 // DEBUG-KEY FALLBACK: no SA_KEYSTORE, so this "release" is signed with this machine's debug key
                 signingConfig = signingConfigs.debug
-                versionNameSuffix = '-debugsigned'
+                // a CI job that re-signs the artifact with the real key afterwards (apksigner) sets SA_NO_DEBUG_SUFFIX:
+                // the debug key is only the runner's ticket, not the signer the phone sees
+                if (!System.getenv('SA_NO_DEBUG_SUFFIX'))
+                    versionNameSuffix = '-debugsigned'
                 logger.warn('WARNING: SA_KEYSTORE is not set (or not a file): the release APK is signed with the DEBUG key (tools/android.py keygen makes a release key)')
             }
         }
